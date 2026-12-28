@@ -235,7 +235,7 @@ function savedMonth(){try{var k=localStorage.getItem("gf-mes");if(!k||!/^\d{4}-(
 var CORTE_FATURA=25;
 function hojeISO(){var d=new Date();return d.getFullYear()+"-"+(d.getMonth()<9?"0":"")+(d.getMonth()+1)+"-"+(d.getDate()<10?"0":"")+d.getDate();}
 function proxMes(k){var y=+k.slice(0,4),m=+k.slice(5,7)+1;if(m>12){m=1;y++;}return y+"-"+(m<10?"0":"")+m;}
-function mesDoLanc(data,funcao){var k=data.slice(0,7);return (funcao==="Crédito"&&+data.slice(8,10)>=CORTE_FATURA)?proxMes(k):k;}
+function mesDoLanc(data){var k=data.slice(0,7);return (+data.slice(8,10)>=CORTE_FATURA)?proxMes(k):k;}
 function mesNome(k){return MESES_LONG[+k.slice(5,7)-1]+" de "+k.slice(0,4);}
 function rememberMonth(){try{if(cur.month)localStorage.setItem("gf-mes",cur.month);}catch(e){}}
 function defaultMonth(){var sv=savedMonth();if(sv)return sv;var t=todayKey();if(state.meses[t]&&state.meses[t].lancamentos.length)return t;
@@ -541,9 +541,9 @@ function renderResumo(){
   h+=recRow("(+) Receitas do mês",brl(c.receitas));
   h+=recRow("(−) Saídas na conta banco",brl(c.saidasBanco));
   h+=recRow("(=) Saldo econômico calculado",brl(c.saldoEcon),"total");
-  h+=recRow("(+) Fatura em aberto no fim do mês",c.faturaFim?brl(c.faturaFim):"—");
+  h+=recRow("(+) Fatura em aberto no dia 24",c.faturaFim?brl(c.faturaFim):"—");
   h+=recRow("(=) Saldo bancário esperado",brl(c.saldoEsperado),"total");
-  h+=recRow("Saldo real no banco (extrato)",c.saldoReal==null?"— a preencher":brl(c.saldoReal));
+  h+=recRow("Saldo real no banco no dia 24 (extrato)",c.saldoReal==null?"— a preencher":brl(c.saldoReal));
   h+='<div class="rec flag"><span class="k">DIFERENÇA (real − esperado)</span><span class="v">'+(c.diff==null?"—":brl(c.diff))+'</span></div>';
   h+='<p class="note">Perto de zero = planilha fiel. Longe de zero = falta lançamento, há duplicado, ou a fatura em aberto está errada. Preencha os campos em <b>Entradas &amp; Saldos</b>.</p></div>';
 
@@ -655,7 +655,7 @@ function openEdit(ref){
   var destK=function(){var dt=document.getElementById("f_data").value,fn=document.getElementById("f_fun").value;if(!dt)return null;
     if(ref&&dt===l.data&&fn===l.funcao)return ref.k;return mesDoLanc(dt,fn);};
   var showDest=function(){var k=destK(),el=document.getElementById("f_dest");if(!el)return;
-    el.textContent=k?("Vai para: "+mesNome(k)+(k!==(document.getElementById("f_data").value||"").slice(0,7)?" (fatura do cartão)":"")):"";};
+    el.textContent=k?("Vai para: "+mesNome(k)+(k!==(document.getElementById("f_data").value||"").slice(0,7)?" (período de 25 a 24)":"")):"";};
   ["f_data","f_fun"].forEach(function(id){var e=document.getElementById(id);e.addEventListener("change",showDest);e.addEventListener("input",showDest);});
   showDest();
   document.getElementById("f_cancel").addEventListener("click",closeModal);
@@ -686,12 +686,12 @@ function renderEntradas(){
   h+=inp("e_credito","Crédito do benefício Pluxee (VA+VR)",m.creditoBeneficio);
   h+='</div></div>';
   h+='<div class="card"><div class="ttl"><h2>Conferência bancária</h2></div><div class="fg">';
-  h+=inp("e_fatura","Fatura em aberto no fim do mês (app Inter)",m.faturaAberta);
-  h+=inp("e_saldo","Saldo real no banco (extrato)",m.saldoRealBanco);
+  h+=inp("e_fatura","Fatura em aberto no dia 24 (app Inter)",m.faturaAberta);
+  h+=inp("e_saldo","Saldo real no banco no dia 24 (extrato)",m.saldoRealBanco);
   h+='</div><div class="rec flag" style="margin-top:12px"><span class="k">DIFERENÇA (real − esperado)</span><span class="v">'+(c.diff==null?"—":brl(c.diff))+'</span></div></div>';
-  h+='<div class="card"><div class="ttl"><h2>Saldo real do Pluxee (fim do mês)</h2></div><div class="fg">';
-  h+=inp("e_pva","Saldo Alimentação (VA) no app Pluxee",m.plxRealVA);
-  h+=inp("e_pvr","Saldo Refeição (VR) no app Pluxee",m.plxRealVR);
+  h+='<div class="card"><div class="ttl"><h2>Saldo real do Pluxee (dia 24)</h2></div><div class="fg">';
+  h+=inp("e_pva","Saldo Alimentação (VA) no app Pluxee no dia 24",m.plxRealVA);
+  h+=inp("e_pvr","Saldo Refeição (VR) no app Pluxee no dia 24",m.plxRealVR);
   h+='</div><div class="rec flag" style="margin-top:12px"><span class="k">DIFERENÇA (real − calculado)</span><span class="v">'+(c.plx.diff==null?"—":brl(c.plx.diff))+'</span></div>';
   h+='<p class="note">Preenchido, o mês seguinte parte deste saldo, mesmo que falte algum lançamento antes. Vazio, a app usa o saldo calculado.</p></div>';
   if(mi===0){
