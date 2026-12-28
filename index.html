@@ -232,10 +232,35 @@ function allKeys(){var a=[];for(var y=minYear();y<=maxYear();y++)a=a.concat(mont
 function todayKey(){return NOW_Y+"-"+(NOW.getMonth()<9?"0":"")+(NOW.getMonth()+1);}
 function savedMonth(){try{var k=localStorage.getItem("gf-mes");if(!k||!/^\d{4}-(0[1-9]|1[0-2])$/.test(k))return null;
   var y=+k.slice(0,4);if(y<Math.min(minYear(),NOW_Y-1)||y>Math.max(maxYear(),NOW_Y+1))return null;return k;}catch(e){return null;}}
-var CORTE_FATURA=25;
-function hojeISO(){var d=new Date();return d.getFullYear()+"-"+(d.getMonth()<9?"0":"")+(d.getMonth()+1)+"-"+(d.getDate()<10?"0":"")+d.getDate();}
+var CORTE_PADRAO=25;
+function hojeISO(){return isoD(new Date());}
+function isoD(d){return d.getFullYear()+"-"+(d.getMonth()<9?"0":"")+(d.getMonth()+1)+"-"+(d.getDate()<10?"0":"")+d.getDate();}
 function proxMes(k){var y=+k.slice(0,4),m=+k.slice(5,7)+1;if(m>12){m=1;y++;}return y+"-"+(m<10?"0":"")+m;}
-function mesDoLanc(data){var k=data.slice(0,7);return (+data.slice(8,10)>=CORTE_FATURA)?proxMes(k):k;}
+function mesAnt(k){var y=+k.slice(0,4),m=+k.slice(5,7)-1;if(m<1){m=12;y--;}return y+"-"+(m<10?"0":"")+m;}
+function diasNoMes(k){return new Date(+k.slice(0,4),+k.slice(5,7),0).getDate();}
+/* dia de corte do mês do calendário k: do dia de corte em diante, o lançamento vai para o mês seguinte.
+   Vazio = o mesmo do mês anterior (25 se nenhum mês tiver). Este é o único lugar do corte. */
+function corteDe(k){var x=k;for(var i=0;i<240;i++){var m=state.meses[x];if(m&&m.corte!=null)return +m.corte;x=mesAnt(x);}return CORTE_PADRAO;}
+function mesDoLanc(data){var k=data.slice(0,7);return (+data.slice(8,10)>=corteDe(k))?proxMes(k):k;}
+function fimPeriodo(k){var c=Math.min(corteDe(k),diasNoMes(k)+1);return isoD(new Date(+k.slice(0,4),+k.slice(5,7)-1,c-1));}
+function inicioPeriodo(k){var a=mesAnt(k),c=Math.min(corteDe(a),diasNoMes(a)+1);return isoD(new Date(+a.slice(0,4),+a.slice(5,7)-1,c));}
+function ddmm(dt){return dt.slice(8,10)+"/"+dt.slice(5,7);}
+function periodoTxt(k){return ddmm(inicioPeriodo(k))+" a "+ddmm(fimPeriodo(k));}
+function ehParcela(l){return /parc\.?\s*\d+\s*\/\s*\d+/i.test(l.obs||"");}
+/* depois de mudar o corte, leva cada lançamento ao mês do período em que a data cai (parcelas ficam onde estão) */
+function reorganizarPorCorte(meses){
+  var moves=[];
+  Object.keys(state.meses).forEach(function(k){state.meses[k].lancamentos.forEach(function(l){
+    if(!l.data||ehParcela(l))return;var cm=l.data.slice(0,7);if(!meses[cm])return;var nk=mesDoLanc(l.data);if(nk!==k)moves.push({de:k,para:nk,id:l.id});});});
+  if(!moves.length)return Promise.resolve(0);
+  var tira={},poe={};moves.forEach(function(mv){(tira[mv.de]=tira[mv.de]||{})[mv.id]=1;});
+  moves.forEach(function(mv){var l=state.meses[mv.de].lancamentos.filter(function(x){return x.id===mv.id;})[0];(poe[mv.para]=poe[mv.para]||[]).push(l);});
+  var keys=Object.keys(tira).concat(Object.keys(poe)).filter(function(k,i,a){return a.indexOf(k)===i;}),chain=Promise.resolve();
+  keys.forEach(function(k){chain=chain.then(function(){return saveMonth(k,function(m){
+    if(tira[k])m.lancamentos=m.lancamentos.filter(function(x){return !tira[k][x.id];});
+    if(poe[k])m.lancamentos=m.lancamentos.concat(poe[k]);});});});
+  return chain.then(function(){return moves.length;});
+}
 function mesNome(k){return MESES_LONG[+k.slice(5,7)-1]+" de "+k.slice(0,4);}
 function rememberMonth(){try{if(cur.month)localStorage.setItem("gf-mes",cur.month);}catch(e){}}
 function defaultMonth(){var sv=savedMonth();if(sv)return sv;var t=todayKey();if(state.meses[t]&&state.meses[t].lancamentos.length)return t;
@@ -264,7 +289,7 @@ var cur={month:null,tab:"resumo"};
 var loaded={config:false,meses:false};
 var pendingImport=null;
 
-function blankMonth(key){var p=key.split("-");return {chave:+p[0]*100+ +p[1],ano:+p[0],mes:+p[1],lancamentos:[],receitas:{entradas:0,ppr:0,pix:0},faturaAberta:null,saldoRealBanco:null,creditoBeneficio:0,plxRealVA:null,plxRealVR:null};}
+function blankMonth(key){var p=key.split("-");return {chave:+p[0]*100+ +p[1],ano:+p[0],mes:+p[1],lancamentos:[],receitas:{entradas:0,ppr:0,pix:0},faturaAberta:null,saldoRealBanco:null,creditoBeneficio:0,plxRealVA:null,plxRealVR:null,corte:null};}
 function getMonth(key){return state.meses[key]||blankMonth(key);}
 
 /* ---------- compute (reconciliação, igual ao Resumo Anual) ---------- */
@@ -323,7 +348,7 @@ function supaCfg(){
 function bundleNow(){
   var meses={};
   Object.keys(state.meses).sort().forEach(function(k){var m=state.meses[k];
-    meses[k]={chave:m.chave,ano:m.ano,mes:m.mes,lancamentos:m.lancamentos,receitas:m.receitas,faturaAberta:m.faturaAberta,saldoRealBanco:m.saldoRealBanco,creditoBeneficio:m.creditoBeneficio,plxRealVA:(m.plxRealVA==null?null:m.plxRealVA),plxRealVR:(m.plxRealVR==null?null:m.plxRealVR)};});
+    meses[k]={chave:m.chave,ano:m.ano,mes:m.mes,lancamentos:m.lancamentos,receitas:m.receitas,faturaAberta:m.faturaAberta,saldoRealBanco:m.saldoRealBanco,creditoBeneficio:m.creditoBeneficio,plxRealVA:(m.plxRealVA==null?null:m.plxRealVA),plxRealVR:(m.plxRealVR==null?null:m.plxRealVR),corte:(m.corte==null?null:m.corte)};});
   return{formato:"gestao-financeira",versao:1,salvoEm:LAST_SAVED||new Date().toISOString(),
     config:{seeds:state.config.seeds,categoriasExtra:state.config.categoriasExtra||[]},meses:meses};
 }
@@ -334,7 +359,7 @@ function applyBundle(b){
   if(b.config){if(b.config.seeds)state.config.seeds=b.config.seeds;state.config.categoriasExtra=b.config.categoriasExtra||[];state.config.categoriasExtra.forEach(addCatRuntime);}
   invalidate();
 }
-function monthBody(m){return{chave:m.chave,ano:m.ano,mes:m.mes,lancamentos:m.lancamentos,receitas:m.receitas,faturaAberta:m.faturaAberta,saldoRealBanco:m.saldoRealBanco,creditoBeneficio:m.creditoBeneficio,plxRealVA:(m.plxRealVA==null?null:m.plxRealVA),plxRealVR:(m.plxRealVR==null?null:m.plxRealVR)};}
+function monthBody(m){return{chave:m.chave,ano:m.ano,mes:m.mes,lancamentos:m.lancamentos,receitas:m.receitas,faturaAberta:m.faturaAberta,saldoRealBanco:m.saldoRealBanco,creditoBeneficio:m.creditoBeneficio,plxRealVA:(m.plxRealVA==null?null:m.plxRealVA),plxRealVR:(m.plxRealVR==null?null:m.plxRealVR),corte:(m.corte==null?null:m.corte)};}
 function sbErr(r){if(r&&r.error)throw r.error;return r;}
 
 /* ---------- abrir ---------- */
@@ -475,7 +500,8 @@ function normalizeMonth(id,b){
     m.faturaAberta=(b.faturaAberta==null?null:+b.faturaAberta);
     m.saldoRealBanco=(b.saldoRealBanco==null?null:+b.saldoRealBanco);
     m.creditoBeneficio=+b.creditoBeneficio||0;
-    m.plxRealVA=(b.plxRealVA==null?null:+b.plxRealVA);m.plxRealVR=(b.plxRealVR==null?null:+b.plxRealVR);}
+    m.plxRealVA=(b.plxRealVA==null?null:+b.plxRealVA);m.plxRealVR=(b.plxRealVR==null?null:+b.plxRealVR);
+    m.corte=(b.corte==null||!(+b.corte>=1&&+b.corte<=31))?null:Math.round(+b.corte);}
   return m;
 }
 function addCatRuntime(c){if(c&&c.nome&&CAT_NAMES.indexOf(c.nome)<0){CATS.push([c.nome,c.grupo||"Variável"]);GRUPO[c.nome]=c.grupo||"Variável";CAT_NAMES.push(c.nome);if(c.grupo==="Fixa")FIXAS.push(c.nome);else if(c.grupo==="Economia")ECONOMIAS.push(c.nome);else if(c.grupo!=="Receita")VARIAVEIS.push(c.nome);}}
@@ -541,9 +567,9 @@ function renderResumo(){
   h+=recRow("(+) Receitas do mês",brl(c.receitas));
   h+=recRow("(−) Saídas na conta banco",brl(c.saidasBanco));
   h+=recRow("(=) Saldo econômico calculado",brl(c.saldoEcon),"total");
-  h+=recRow("(+) Fatura em aberto no dia 24",c.faturaFim?brl(c.faturaFim):"—");
+  h+=recRow("(+) Fatura em aberto em "+ddmm(fimPeriodo(cur.month)),c.faturaFim?brl(c.faturaFim):"—");
   h+=recRow("(=) Saldo bancário esperado",brl(c.saldoEsperado),"total");
-  h+=recRow("Saldo real no banco no dia 24 (extrato)",c.saldoReal==null?"— a preencher":brl(c.saldoReal));
+  h+=recRow("Saldo real no banco em "+ddmm(fimPeriodo(cur.month))+" (extrato)",c.saldoReal==null?"— a preencher":brl(c.saldoReal));
   h+='<div class="rec flag"><span class="k">DIFERENÇA (real − esperado)</span><span class="v">'+(c.diff==null?"—":brl(c.diff))+'</span></div>';
   h+='<p class="note">Perto de zero = planilha fiel. Longe de zero = falta lançamento, há duplicado, ou a fatura em aberto está errada. Preencha os campos em <b>Entradas &amp; Saldos</b>.</p></div>';
 
@@ -655,7 +681,7 @@ function openEdit(ref){
   var destK=function(){var dt=document.getElementById("f_data").value,fn=document.getElementById("f_fun").value;if(!dt)return null;
     if(ref&&dt===l.data&&fn===l.funcao)return ref.k;return mesDoLanc(dt,fn);};
   var showDest=function(){var k=destK(),el=document.getElementById("f_dest");if(!el)return;
-    el.textContent=k?("Vai para: "+mesNome(k)+(k!==(document.getElementById("f_data").value||"").slice(0,7)?" (período de 25 a 24)":"")):"";};
+    el.textContent=k?("Vai para: "+mesNome(k)+(k!==(document.getElementById("f_data").value||"").slice(0,7)?" (período de "+periodoTxt(k)+")":"")):"";};
   ["f_data","f_fun"].forEach(function(id){var e=document.getElementById(id);e.addEventListener("change",showDest);e.addEventListener("input",showDest);});
   showDest();
   document.getElementById("f_cancel").addEventListener("click",closeModal);
@@ -677,8 +703,12 @@ function openEdit(ref){
 
 /* ---------- ENTRADAS & SALDOS ---------- */
 function renderEntradas(){
-  var el=document.getElementById("view-entradas");var k=cur.month,m=getMonth(k),mi=+k.split("-")[1]-1,c=compute(k);
+  var el=document.getElementById("view-entradas");var k=cur.month,m=getMonth(k),mi=+k.split("-")[1]-1,c=compute(k),fimP=ddmm(fimPeriodo(k));
   var h='<div class="banner info">Campos em azul são os que você digita todo mês. O resto a app calcula sozinho a partir dos lançamentos.</div>';
+  var herd=corteDe(mesAnt(k));
+  h+='<div class="card"><div class="ttl"><h2>Período de '+MESES_LONG[mi]+': '+periodoTxt(k)+'</h2></div><div class="fg">';
+  h+='<label>Dia de corte em '+MESES_LONG[mi]+' (desse dia em diante, os lançamentos vão para '+MESES_LONG[(mi+1)%12]+')<input type="number" min="1" max="31" step="1" inputmode="numeric" id="e_corte" value="'+(m.corte==null?"":m.corte)+'" placeholder="'+herd+' (igual ao mês anterior)"></label>';
+  h+='</div><p class="note">Vazio usa o mesmo dia do mês anterior. Ao salvar, os lançamentos do mês passam para o período em que a data cai; parcelas ficam onde estão.</p></div>';
   h+='<div class="card"><div class="ttl"><h2>Entradas de '+MESES_LONG[mi]+'</h2></div><div class="fg">';
   h+=inp("e_entradas","Salário + transferências entre bancos",m.receitas.entradas);
   h+=inp("e_ppr","PPR / 13º / bônus",m.receitas.ppr);
@@ -686,12 +716,12 @@ function renderEntradas(){
   h+=inp("e_credito","Crédito do benefício Pluxee (VA+VR)",m.creditoBeneficio);
   h+='</div></div>';
   h+='<div class="card"><div class="ttl"><h2>Conferência bancária</h2></div><div class="fg">';
-  h+=inp("e_fatura","Fatura em aberto no dia 24 (app Inter)",m.faturaAberta);
-  h+=inp("e_saldo","Saldo real no banco no dia 24 (extrato)",m.saldoRealBanco);
+  h+=inp("e_fatura","Fatura em aberto em "+fimP+", fim do período (app Inter)",m.faturaAberta);
+  h+=inp("e_saldo","Saldo real no banco em "+fimP+", fim do período (extrato)",m.saldoRealBanco);
   h+='</div><div class="rec flag" style="margin-top:12px"><span class="k">DIFERENÇA (real − esperado)</span><span class="v">'+(c.diff==null?"—":brl(c.diff))+'</span></div></div>';
-  h+='<div class="card"><div class="ttl"><h2>Saldo real do Pluxee (dia 24)</h2></div><div class="fg">';
-  h+=inp("e_pva","Saldo Alimentação (VA) no app Pluxee no dia 24",m.plxRealVA);
-  h+=inp("e_pvr","Saldo Refeição (VR) no app Pluxee no dia 24",m.plxRealVR);
+  h+='<div class="card"><div class="ttl"><h2>Saldo real do Pluxee em '+fimP+' (fim do período)</h2></div><div class="fg">';
+  h+=inp("e_pva","Saldo Alimentação (VA) no app Pluxee em "+fimP,m.plxRealVA);
+  h+=inp("e_pvr","Saldo Refeição (VR) no app Pluxee em "+fimP,m.plxRealVR);
   h+='</div><div class="rec flag" style="margin-top:12px"><span class="k">DIFERENÇA (real − calculado)</span><span class="v">'+(c.plx.diff==null?"—":brl(c.plx.diff))+'</span></div>';
   h+='<p class="note">Preenchido, o mês seguinte parte deste saldo, mesmo que falte algum lançamento antes. Vazio, a app usa o saldo calculado.</p></div>';
   if(mi===0){
@@ -704,14 +734,29 @@ function renderEntradas(){
   h+='<div class="row-actions" style="justify-content:flex-end"><button class="btn pri" id="e_save">Salvar entradas de '+MESES_LONG[mi]+'</button></div>';
   el.innerHTML=h;
   document.getElementById("e_save").addEventListener("click",function(){
-    saveMonth(k,function(mm){
+    var cv=val("e_corte"),nc=cv===""?null:Math.round(+cv);
+    if(nc!=null&&!(nc>=1&&nc<=31)){toast("Dia de corte deve ser de 1 a 31");return;}
+    var corteMudou=(nc!==(m.corte==null?null:+m.corte));
+    var antes={},prox=proxMes(k),checar={};
+    allKeys().concat([prox]).forEach(function(x){antes[x]=corteDe(x);});
+    /* o mês seguinte com lançamentos guarda o corte que já tinha, para a mudança não se espalhar */
+    var temDatasProx=Object.keys(state.meses).some(function(x){return state.meses[x].lancamentos.some(function(l){return (l.data||"").slice(0,7)===prox;});});
+    var fixarProx=corteMudou&&temDatasProx&&(!state.meses[prox]||state.meses[prox].corte==null);
+    var pr=fixarProx?saveMonth(prox,function(mm){mm.corte=antes[prox];}):Promise.resolve();
+    pr.then(function(){return saveMonth(k,function(mm){
+      mm.corte=nc;
       mm.receitas={entradas:parseNum(val("e_entradas")),ppr:parseNum(val("e_ppr")),pix:parseNum(val("e_pix"))};
       mm.creditoBeneficio=parseNum(val("e_credito"));
       mm.faturaAberta=val("e_fatura")===""?null:parseNum(val("e_fatura"));
       mm.saldoRealBanco=val("e_saldo")===""?null:parseNum(val("e_saldo"));
       mm.plxRealVA=val("e_pva")===""?null:parseNum(val("e_pva"));
       mm.plxRealVR=val("e_pvr")===""?null:parseNum(val("e_pvr"));
-    }).then(function(){
+    });}).then(function(){
+      if(!corteMudou)return 0;checar[k]=1;
+      allKeys().concat([prox]).forEach(function(x){if(corteDe(x)!==antes[x])checar[x]=1;});
+      return reorganizarPorCorte(checar);
+    }).then(function(nmov){
+      if(nmov)setTimeout(function(){toast(nmov+(nmov===1?" lançamento mudou":" lançamentos mudaram")+" de mês");},900);
       if(mi===0){state.config.seeds={saldoRealBancoAnterior:parseNum(val("s_saldo")),faturaAbertaAnterior:parseNum(val("s_fatura")),saldoInicialPluxee:parseNum(val("s_pluxee"))};invalidate();saveConfig();}
       toast("Entradas salvas");renderAll();
     });
