@@ -51,6 +51,9 @@ header{position:sticky;top:env(safe-area-inset-top,0px);z-index:20;background:va
 .brand .yr{font-family:var(--fm);color:var(--accent);font-weight:700;font-size:13px}
 .mo{display:flex;align-items:center;gap:6px}
 .mo select{padding:7px 9px;font-weight:600}
+.mo.past select{border-color:var(--accent);color:var(--accent);background:var(--accent-soft)}
+.mowarn{display:flex;gap:8px;align-items:center;flex-wrap:wrap;border-radius:10px;padding:8px 12px;font-size:13px;margin:0 0 14px;background:var(--accent-soft);color:var(--accent)}
+.mowarn .lnk{background:none;border:none;color:inherit;text-decoration:underline;padding:0;font-size:13px;font-weight:600;cursor:pointer}
 @media(max-width:560px){.mo{order:3;flex:1 1 100%}.mo #moSel{flex:1;min-width:0}}
 .iconbtn{background:var(--surface-2);border:1px solid var(--line);border-radius:8px;width:34px;height:34px;display:grid;place-items:center;color:var(--muted)}
 .tabs{display:flex;gap:4px;overflow-x:auto;scrollbar-width:none;
@@ -190,6 +193,7 @@ tr:hover td{background:var(--surface-2)}
   <div id="loadWrap" class="load"><div class="spin"></div><div id="loadMsg">Conectando ao Supabase…</div></div>
   <div id="fileBar" class="filebar" hidden></div>
   <div id="app" hidden>
+    <div id="moWarn" class="mowarn" role="status" hidden></div>
     <section class="view" id="view-resumo"></section>
     <section class="view" id="view-lanc" hidden></section>
     <section class="view" id="view-importar" hidden></section>
@@ -230,7 +234,10 @@ function minYear(){var y=dataYears();return y.length?Math.min.apply(null,y):NOW_
 function maxYear(){return Math.max.apply(null,dataYears().concat([NOW_Y,YEAR]));}
 function allKeys(){var a=[];for(var y=minYear();y<=maxYear();y++)a=a.concat(monthKeys(y));return a;}
 function todayKey(){return NOW_Y+"-"+(NOW.getMonth()<9?"0":"")+(NOW.getMonth()+1);}
-function defaultMonth(){var t=todayKey();if(state.meses[t]&&state.meses[t].lancamentos.length)return t;
+function savedMonth(){try{var k=localStorage.getItem("gf-mes");if(!k||!/^\d{4}-(0[1-9]|1[0-2])$/.test(k))return null;
+  var y=+k.slice(0,4);if(y<Math.min(minYear(),NOW_Y-1)||y>Math.max(maxYear(),NOW_Y+1))return null;return k;}catch(e){return null;}}
+function rememberMonth(){try{if(cur.month)localStorage.setItem("gf-mes",cur.month);}catch(e){}}
+function defaultMonth(){var sv=savedMonth();if(sv)return sv;var t=todayKey();if(state.meses[t]&&state.meses[t].lancamentos.length)return t;
   var withData=Object.keys(state.meses).sort().filter(function(k){return state.meses[k].lancamentos.length;});
   return withData.length?withData[withData.length-1]:t;}
 
@@ -490,6 +497,11 @@ function buildMonthSelect(){
   var ys=document.getElementById("yrSel");ys.innerHTML="";
   for(var y=Math.min(minYear(),YEAR);y<=Math.max(maxYear(),NOW_Y+1);y++){var o2=document.createElement("option");o2.value=y;o2.textContent=y;ys.appendChild(o2);}
   ys.value=YEAR;
+  var t=todayKey(),off=cur.month!==t,mw=document.getElementById("moWarn");
+  document.querySelector(".mo").classList.toggle("past",off);
+  if(mw){mw.hidden=!off;if(off){var mi=+cur.month.slice(5)-1,ti=+t.slice(5)-1;
+    mw.innerHTML='<span>Você está em <b>'+MESES_LONG[mi]+' de '+cur.month.slice(0,4)+'</b>, não no mês atual.</span><button class="lnk" id="moToday">Ir para '+MESES_LONG[ti]+' de '+t.slice(0,4)+'</button>';
+    document.getElementById("moToday").addEventListener("click",function(){cur.month=todayKey();renderAll();});}}
 }
 document.getElementById("moSel").addEventListener("change",function(){cur.month=this.value;renderAll();});
 document.getElementById("yrSel").addEventListener("change",function(){cur.month=this.value+cur.month.slice(4);renderAll();});
@@ -511,7 +523,7 @@ document.getElementById("themeBtn").addEventListener("click",function(){
   if(cur.tab==="resumo")renderResumo();
 });
 
-function renderAll(){buildMonthSelect();if(cur.tab==="resumo")renderResumo();else if(cur.tab==="lanc")renderLanc();else if(cur.tab==="importar")renderImport();else renderEntradas();}
+function renderAll(){rememberMonth();buildMonthSelect();if(cur.tab==="resumo")renderResumo();else if(cur.tab==="lanc")renderLanc();else if(cur.tab==="importar")renderImport();else renderEntradas();}
 
 /* ---------- RESUMO ---------- */
 function renderResumo(){
