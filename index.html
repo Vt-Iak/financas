@@ -236,6 +236,11 @@ function allKeys(){var a=[];for(var y=minYear();y<=maxYear();y++)a=a.concat(mont
 function todayKey(){return NOW_Y+"-"+(NOW.getMonth()<9?"0":"")+(NOW.getMonth()+1);}
 function savedMonth(){try{var k=localStorage.getItem("gf-mes");if(!k||!/^\d{4}-(0[1-9]|1[0-2])$/.test(k))return null;
   var y=+k.slice(0,4);if(y<Math.min(minYear(),NOW_Y-1)||y>Math.max(maxYear(),NOW_Y+1))return null;return k;}catch(e){return null;}}
+var CORTE_FATURA=25;
+function hojeISO(){var d=new Date();return d.getFullYear()+"-"+(d.getMonth()<9?"0":"")+(d.getMonth()+1)+"-"+(d.getDate()<10?"0":"")+d.getDate();}
+function proxMes(k){var y=+k.slice(0,4),m=+k.slice(5,7)+1;if(m>12){m=1;y++;}return y+"-"+(m<10?"0":"")+m;}
+function mesDoLanc(data,funcao){var k=data.slice(0,7);return (funcao==="Crédito"&&+data.slice(8,10)>=CORTE_FATURA)?proxMes(k):k;}
+function mesNome(k){return MESES_LONG[+k.slice(5,7)-1]+" de "+k.slice(0,4);}
 function rememberMonth(){try{if(cur.month)localStorage.setItem("gf-mes",cur.month);}catch(e){}}
 function defaultMonth(){var sv=savedMonth();if(sv)return sv;var t=todayKey();if(state.meses[t]&&state.meses[t].lancamentos.length)return t;
   var withData=Object.keys(state.meses).sort().filter(function(k){return state.meses[k].lancamentos.length;});
@@ -497,7 +502,7 @@ function buildMonthSelect(){
   var ys=document.getElementById("yrSel");ys.innerHTML="";
   for(var y=Math.min(minYear(),YEAR);y<=Math.max(maxYear(),NOW_Y+1);y++){var o2=document.createElement("option");o2.value=y;o2.textContent=y;ys.appendChild(o2);}
   ys.value=YEAR;
-  var t=todayKey(),off=cur.month!==t,mw=document.getElementById("moWarn");
+  var t=todayKey(),tf=mesDoLanc(hojeISO(),"Crédito"),off=cur.month!==t&&cur.month!==tf,mw=document.getElementById("moWarn");
   document.querySelector(".mo").classList.toggle("past",off);
   if(mw){mw.hidden=!off;if(off){var mi=+cur.month.slice(5)-1,ti=+t.slice(5)-1;
     mw.innerHTML='<span>Você está em <b>'+MESES_LONG[mi]+' de '+cur.month.slice(0,4)+'</b>, não no mês atual.</span><button class="lnk" id="moToday">Ir para '+MESES_LONG[ti]+' de '+t.slice(0,4)+'</button>';
@@ -646,7 +651,7 @@ function delLanc(k,i){
   });
 }
 function openEdit(ref){
-  var l=ref?Object.assign({},getMonth(ref.k).lancamentos[ref.i]):{data:cur.month+"-01",saida:"",categoria:"",funcao:"Crédito",origem:"Inter",obs:""};
+  var l=ref?Object.assign({},getMonth(ref.k).lancamentos[ref.i]):{data:((cur.month===todayKey()||cur.month===mesDoLanc(hojeISO(),"Crédito"))?hojeISO():cur.month+"-01"),saida:"",categoria:"",funcao:"Crédito",origem:"Inter",obs:""};
   var h='<h3>'+(ref?"Editar":"Novo")+' lançamento</h3><div class="fg">';
   h+='<label>Data<input type="date" id="f_data" value="'+esc(l.data)+'"></label>';
   h+='<label>Saída (negativo = estorno)<input type="text" inputmode="decimal" id="f_saida" value="'+(l.saida===""?"":brlPlain(+l.saida))+'"></label>';
@@ -654,8 +659,14 @@ function openEdit(ref){
   h+='<label>Função<select id="f_fun">'+FUNCOES.map(function(c){return '<option'+(l.funcao===c?" selected":"")+'>'+esc(c)+'</option>';}).join("")+'</select></label>';
   h+='<label>Origem<select id="f_ori">'+ORIGENS.map(function(c){return '<option'+(l.origem===c?" selected":"")+'>'+esc(c)+'</option>';}).join("")+'</select></label>';
   h+='<label>OBS<input type="text" id="f_obs" value="'+esc(l.obs)+'"></label>';
-  h+='</div><div class="row-actions" style="margin-top:16px;justify-content:flex-end">'+(ref?'<button class="btn ghost sm" id="f_del">Excluir</button>':'')+'<button class="btn" id="f_cancel">Cancelar</button><button class="btn pri" id="f_save">Salvar</button></div>';
+  h+='</div><p class="note" id="f_dest" style="font-weight:600;color:var(--accent)"></p><div class="row-actions" style="margin-top:16px;justify-content:flex-end">'+(ref?'<button class="btn ghost sm" id="f_del">Excluir</button>':'')+'<button class="btn" id="f_cancel">Cancelar</button><button class="btn pri" id="f_save">Salvar</button></div>';
   openModal(h);
+  var destK=function(){var dt=document.getElementById("f_data").value,fn=document.getElementById("f_fun").value;if(!dt)return null;
+    if(ref&&dt===l.data&&fn===l.funcao)return ref.k;return mesDoLanc(dt,fn);};
+  var showDest=function(){var k=destK(),el=document.getElementById("f_dest");if(!el)return;
+    el.textContent=k?("Vai para: "+mesNome(k)+(k!==(document.getElementById("f_data").value||"").slice(0,7)?" (fatura do cartão)":"")):"";};
+  ["f_data","f_fun"].forEach(function(id){var e=document.getElementById(id);e.addEventListener("change",showDest);e.addEventListener("input",showDest);});
+  showDest();
   document.getElementById("f_cancel").addEventListener("click",closeModal);
   if(ref)document.getElementById("f_del").addEventListener("click",function(){closeModal();delLanc(ref.k,ref.i);});
   document.getElementById("f_save").addEventListener("click",function(){
@@ -663,7 +674,7 @@ function openEdit(ref){
       saida:parseNum(document.getElementById("f_saida").value),categoria:document.getElementById("f_cat").value,
       funcao:document.getElementById("f_fun").value,origem:document.getElementById("f_ori").value,obs:document.getElementById("f_obs").value.trim()};
     if(!nl.data){toast("Informe a data");return;}
-    var nk=nl.data.slice(0,7);
+    var nk=destK();
     var chain=Promise.resolve();
     if(ref&&ref.k!==nk){chain=saveMonth(ref.k,function(m){m.lancamentos.splice(ref.i,1);});}
     else if(ref){chain=saveMonth(ref.k,function(m){m.lancamentos[ref.i]=nl;});}
@@ -814,9 +825,10 @@ function parsePluxee(txt){
 }
 function previewImport(items){
   // dedup vs existing (por data+valor dentro do mês)
-  var counts={};
-  items.forEach(function(it){var k=it.data.slice(0,7);if(!counts[k]){counts[k]={};var ex=getMonth(k).lancamentos;ex.forEach(function(l){var kk=l.data+"|"+(+l.saida).toFixed(2);counts[k][kk]=(counts[k][kk]||0)+1;});}});
-  items.forEach(function(it){var mk=it.data.slice(0,7),kk=it.data+"|"+(+it.saida).toFixed(2);if(counts[mk][kk]>0){it._dup=true;counts[mk][kk]--;}else it._dup=false;});
+  var counts={},seen={};
+  items.forEach(function(it){var k0=it.data.slice(0,7);[k0,proxMes(k0)].forEach(function(k){if(seen[k])return;seen[k]=1;
+    if(!state.meses[k])return;state.meses[k].lancamentos.forEach(function(l){var kk=l.data+"|"+(+l.saida).toFixed(2);counts[kk]=(counts[kk]||0)+1;});});});
+  items.forEach(function(it){var kk=it.data+"|"+(+it.saida).toFixed(2);if(counts[kk]>0){it._dup=true;counts[kk]--;}else it._dup=false;});
   pendingImport=items;
   var nNew=items.filter(function(i){return !i._dup;}).length,nDup=items.length-nNew;
   var h='<h3>Revisar importação</h3><p class="mini">'+items.length+' reconhecidas · <b style="color:var(--good)">'+nNew+' novas</b> · '+nDup+' já existem</p>';
@@ -833,7 +845,7 @@ function previewImport(items){
 function commitImport(skipDup){
   var items=pendingImport.filter(function(it){return skipDup?!it._dup:true;});
   if(!items.length){closeModal();toast("Nada a gravar");return;}
-  var byMonth={};items.forEach(function(it){var k=it.data.slice(0,7);(byMonth[k]=byMonth[k]||[]).push({id:uid(),data:it.data,saida:it.saida,categoria:it.categoria,funcao:it.funcao,origem:it.origem,obs:it.obs});});
+  var byMonth={};items.forEach(function(it){var k=mesDoLanc(it.data,it.funcao);(byMonth[k]=byMonth[k]||[]).push({id:uid(),data:it.data,saida:it.saida,categoria:it.categoria,funcao:it.funcao,origem:it.origem,obs:it.obs});});
   var keys=Object.keys(byMonth),chain=Promise.resolve();
   keys.forEach(function(k){chain=chain.then(function(){return saveMonth(k,function(m){m.lancamentos=m.lancamentos.concat(byMonth[k]);});});});
   chain.then(function(){closeModal();toast(items.length+" lançamentos gravados");var last=keys.sort()[keys.length-1];cur.month=last;document.getElementById("moSel").value=last;cur.tab="lanc";document.querySelectorAll(".tab").forEach(function(x){x.setAttribute("aria-selected",x.dataset.tab==="lanc"?"true":"false");});document.querySelectorAll(".view").forEach(function(v){v.hidden=v.id!=="view-lanc";});renderAll();}).catch(function(){});
